@@ -206,7 +206,9 @@ fn decode_hex(value: &str, bytes: usize) -> Result<Vec<u8>> {
     }
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             std::str::from_utf8(pair)
                 .expect("hex is ASCII")
@@ -229,7 +231,7 @@ fn decode_base64(value: &str) -> Result<Vec<u8>> {
     }
     let mut output = Vec::with_capacity(44);
     let bytes = value.as_bytes();
-    for (index, chunk) in bytes.chunks_exact(4).enumerate() {
+    for (index, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let last = index == bytes.len() / 4 - 1;
         let first = base64_value(chunk[0])?;
         let second = base64_value(chunk[1])?;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.7
+
+- Satisfy Rust 1.100 `clippy::chunks_exact_to_as_chunks` in
+  `src/release_auth.rs` so GitHub CI and release builds pass.
+
 ## 0.6.6
 
 - Upgrade `slurm_doctor` with actionable agent diagnostics (no extra RPCs):
