@@ -185,9 +185,13 @@ impl McpServer {
                     None => {
                         crate::daemon::log_window(&self.config, cluster, id, WAIT_LOG_WINDOW_BYTES)
                     }
-                    Some(start) => {
-                        crate::daemon::log_range(&self.config, cluster, id, start, WAIT_LOG_WINDOW_BYTES)
-                    }
+                    Some(start) => crate::daemon::log_range(
+                        &self.config,
+                        cluster,
+                        id,
+                        start,
+                        WAIT_LOG_WINDOW_BYTES,
+                    ),
                 };
                 result.ok().map(|log| {
                     let next_offset = log.offset.saturating_add(log.bytes.len() as u64);
@@ -339,9 +343,9 @@ fn optional_wait_timeout(args: &JsonObject) -> Result<Option<Duration>> {
     match args.get("timeout_seconds") {
         None | Some(Value::Null) => Ok(None),
         Some(value) => {
-            let seconds = value
-                .as_u64()
-                .ok_or_else(|| anyhow::anyhow!("timeout_seconds must be null or a non-negative integer"))?;
+            let seconds = value.as_u64().ok_or_else(|| {
+                anyhow::anyhow!("timeout_seconds must be null or a non-negative integer")
+            })?;
             Ok((seconds > 0).then(|| Duration::from_secs(seconds)))
         }
     }
@@ -388,9 +392,7 @@ fn wait_until(args: &JsonObject) -> Result<WaitFlags> {
         target_state: false,
         log_pattern: false,
     };
-    if values.is_empty()
-        && args.get("target_states").is_none()
-        && args.get("log_pattern").is_none()
+    if values.is_empty() && args.get("target_states").is_none() && args.get("log_pattern").is_none()
     {
         flags.state_change = true;
     }
@@ -499,18 +501,13 @@ fn wait_job_with(
     let mut cancelled = cancel.load(Ordering::Acquire);
     while signal.is_none()
         && !cancelled
-        && spec
-            .timeout
-            .is_none_or(|limit| started.elapsed() < limit)
+        && spec.timeout.is_none_or(|limit| started.elapsed() < limit)
     {
         if sleep_cancellable(spec.poll_interval, started, spec.timeout, cancel) {
             cancelled = true;
             break;
         }
-        if spec
-            .timeout
-            .is_some_and(|limit| started.elapsed() >= limit)
-        {
+        if spec.timeout.is_some_and(|limit| started.elapsed() >= limit) {
             break;
         }
         match poll_job() {
@@ -593,10 +590,8 @@ fn wait_job_with(
 
     let timeout_hit = signal.is_none()
         && !cancelled
-        && spec
-            .timeout
-            .is_some_and(|limit| started.elapsed() >= limit);
-    let final_signal = signal.or_else(|| {
+        && spec.timeout.is_some_and(|limit| started.elapsed() >= limit);
+    let final_signal = signal.or({
         if cancelled {
             Some("cancelled")
         } else if timeout_hit {

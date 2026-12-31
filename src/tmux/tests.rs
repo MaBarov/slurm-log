@@ -307,7 +307,7 @@ fn monitor_cmdline_check_matches_only_slurm_log_auto_monitor() {
         b"slurm-log\0--config\0foo.toml\0auto-monitor\0slurm-logs-123\0"
     ));
     assert!(!is_monitor_cmdline(b""));
-    assert!(!is_monitor_cmdline(b"/bin/sleep\060\0"));
+    assert!(!is_monitor_cmdline(b"/bin/sleep\x0060\0"));
     assert!(!is_monitor_cmdline(b"/usr/bin/python3\0auto-monitor\0"));
     assert!(!is_monitor_cmdline(b"/usr/local/bin/slurm-log\0daemon\0"));
 }
@@ -352,7 +352,10 @@ fn setup_batch_uses_dynamic_session_name_and_forwards_child_args_for_single_pane
             );
             if cmd.contains("single-pane") {
                 saw_single_pane = true;
-                assert!(cmd.contains("#{session_name}"), "missing #{{session_name}}: {cmd}");
+                assert!(
+                    cmd.contains("#{session_name}"),
+                    "missing #{{session_name}}: {cmd}"
+                );
                 for arg in config.child_args() {
                     assert!(
                         cmd.contains(&arg),
@@ -414,11 +417,18 @@ fn reconcile_lock_is_per_session_and_exclusive() {
         .open(&path_a)
         .unwrap();
     assert!(
-        rustix::fs::flock(&contender, rustix::fs::FlockOperation::NonBlockingLockExclusive)
-            .is_err()
+        rustix::fs::flock(
+            &contender,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive
+        )
+        .is_err()
     );
     drop(lock);
     assert!(
-        rustix::fs::flock(&contender, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok()
+        rustix::fs::flock(
+            &contender,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive
+        )
+        .is_ok()
     );
 }

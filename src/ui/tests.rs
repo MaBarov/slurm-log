@@ -174,7 +174,10 @@ fn compact_rows_overwrite_the_width_without_clear_sequences() {
     assert_eq!(fit_popup_line("archive", 4), "arc…");
     assert_eq!(fit_popup_line("", 3), "   ");
     assert_eq!(fit_popup_line("a中b", 3), "a… ");
-    assert_eq!(UnicodeWidthStr::width(fit_popup_line("中中中", 5).as_str()), 5);
+    assert_eq!(
+        UnicodeWidthStr::width(fit_popup_line("中中中", 5).as_str()),
+        5
+    );
     assert_eq!(fit_popup_line("中", 0), "");
     assert_eq!(clip_line("abcdef", 5), "abc…");
 }

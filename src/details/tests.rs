@@ -367,5 +367,11 @@ fn manual_refresh_runs_even_when_paused_but_stops_for_terminal_jobs() {
     assert!(should_refresh(true, true, &active, now, now));
     assert!(!should_refresh(true, true, &terminal, now, now));
     assert!(should_refresh(false, false, &active, now, now));
-    assert!(!should_refresh(false, false, &active, now, now + Duration::from_secs(1)));
+    assert!(!should_refresh(
+        false,
+        false,
+        &active,
+        now,
+        now + Duration::from_secs(1)
+    ));
 }

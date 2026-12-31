@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.5
+
+- Fix orphaned/duplicate `auto-monitor` daemons and zombie reaping; add RAII
+  `SessionGuard` on workspace open; use dynamic `#{session_name}` in global
+  tmux bindings; clean up failed detail-pane splits and close detail panes on
+  auto-close; add per-session reconcile locking and incremental tiling.
+- Fix popup corruption on cancel decline, sanitize warnings/errors and search
+  query formatting, fix Unicode-width truncation, allow manual refresh while
+  paused in details view, and surface picker refresh/cancel errors.
+- Fix accounting cache key mismatch (`recent-v2-`/`archive-v2-`), scope
+  `ssh_retry` to SSH transport errors (exit 255), reap daemon children, stop
+  caching query error replies, prevent force-refresh stampedes, use unique temp
+  file names, preserve larger cached log windows, and validate identity in
+  `final_details`.
+- Make `slurm_wait_job` unbounded by default (no 40s cap) and exit immediately
+  on `completion`, `state_change`, `log_change`, `target_state`, or
+  `log_pattern` with cooperative cancellation and a dedicated `wait_work` pool;
+  fix literal `\\n` catalog generation hash, default partition `*` handling, and
+  `bank`/`setup` resource cleanup.
+
 ## 0.6.4
 
 - Forward job pending reason when spawning tmux follower panes via `--reason`.

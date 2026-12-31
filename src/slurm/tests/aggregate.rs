@@ -31,7 +31,10 @@ fn direct_aggregation_uses_complete_archive_caches_and_filters_canonically() {
         }],
     );
     store_jobs(
-        &cache_path(&config, &recent_cache_name("local", Some(archive_horizon_days()))),
+        &cache_path(
+            &config,
+            &recent_cache_name("local", Some(archive_horizon_days())),
+        ),
         &[Job {
             cluster: "local".into(),
             id: "1".into(),
@@ -150,7 +153,10 @@ fn recent_cache_name_matches_between_recent_aggregate_and_invalidation() {
             ..Job::default()
         }],
     );
-    let archive_path = cache_path(&config, &recent_cache_name("alpha", Some(archive_horizon_days())));
+    let archive_path = cache_path(
+        &config,
+        &recent_cache_name("alpha", Some(archive_horizon_days())),
+    );
     store_jobs(&archive_path, &[]);
 
     let (jobs, _, warnings) = all_jobs_direct(&config, "alpha", "all", false).unwrap();

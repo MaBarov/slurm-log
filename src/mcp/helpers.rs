@@ -136,7 +136,11 @@ pub(super) fn catalog_generation(banks: &[bank::BankHealth]) -> String {
     let generation_bytes = banks
         .iter()
         .flat_map(|bank| {
-            format!("{}:{:016x}:{}\n", bank.name, bank.fingerprint, bank.indexed_at).into_bytes()
+            format!(
+                "{}:{:016x}:{}\n",
+                bank.name, bank.fingerprint, bank.indexed_at
+            )
+            .into_bytes()
         })
         .collect::<Vec<_>>();
     sha256(&generation_bytes)
