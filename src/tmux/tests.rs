@@ -287,3 +287,138 @@ fn obsolete_panes_handles_partial_and_empty_transitions() {
     assert_eq!(remove[0].id, "%2");
     assert!(anchor.is_none());
 }
+
+#[test]
+fn monitor_pid_validation_rejects_invalid_and_system_pids() {
+    assert_eq!(parse_monitor_pid(""), None);
+    assert_eq!(parse_monitor_pid("0"), None);
+    assert_eq!(parse_monitor_pid("1"), None);
+    assert_eq!(parse_monitor_pid("-42"), None);
+    assert_eq!(parse_monitor_pid("not-a-pid"), None);
+    assert_eq!(parse_monitor_pid(" 12345\n"), Some(12345));
+}
+
+#[test]
+fn monitor_cmdline_check_matches_only_slurm_log_auto_monitor() {
+    assert!(is_monitor_cmdline(
+        b"/usr/local/bin/slurm-log\0auto-monitor\0slurm-logs-123\0"
+    ));
+    assert!(is_monitor_cmdline(
+        b"slurm-log\0--config\0foo.toml\0auto-monitor\0slurm-logs-123\0"
+    ));
+    assert!(!is_monitor_cmdline(b""));
+    assert!(!is_monitor_cmdline(b"/bin/sleep\060\0"));
+    assert!(!is_monitor_cmdline(b"/usr/bin/python3\0auto-monitor\0"));
+    assert!(!is_monitor_cmdline(b"/usr/local/bin/slurm-log\0daemon\0"));
+}
+
+#[test]
+fn next_session_name_is_unique_across_rapid_calls() {
+    let first = next_session_name().unwrap();
+    let second = next_session_name().unwrap();
+    assert!(first.starts_with("slurm-logs-"));
+    assert!(second.starts_with("slurm-logs-"));
+    assert_ne!(first, second);
+}
+
+#[test]
+fn setup_batch_uses_dynamic_session_name_and_forwards_child_args_for_single_pane() {
+    let config = Config {
+        local_user: "offline".into(),
+        remote_user: "offline".into(),
+        ssh_host: String::new(),
+        state_path: "/tmp/slurm-log-tmux-test.json".into(),
+        executable: "/opt/bin/slurm-log".into(),
+        sbatch_banks: Vec::new(),
+        clusters: Vec::new(),
+    };
+    let literal_session = "slurm-logs-unique-99999";
+    let batch = setup_batch(&config, literal_session, false);
+    let mut i = 0;
+    let mut saw_single_pane = false;
+    let mut saw_pick_add = false;
+    let mut saw_close_pane = false;
+    let mut saw_toggle_auto = false;
+    while i < batch.len() {
+        if batch[i] == "bind-key" {
+            let mut end = i + 1;
+            while end < batch.len() && batch[end] != ";" {
+                end += 1;
+            }
+            let cmd = batch[i..end].join(" ");
+            assert!(
+                !cmd.contains(literal_session),
+                "bind-key must not hardcode literal session name: {cmd}"
+            );
+            if cmd.contains("single-pane") {
+                saw_single_pane = true;
+                assert!(cmd.contains("#{session_name}"), "missing #{{session_name}}: {cmd}");
+                for arg in config.child_args() {
+                    assert!(
+                        cmd.contains(&arg),
+                        "single-pane binding missing child_arg {arg}: {cmd}"
+                    );
+                }
+                assert!(
+                    cmd.contains("kill-session -t #{session_name}"),
+                    "close command must use #{{session_name}}: {cmd}"
+                );
+            }
+            if cmd.contains("pick-add") {
+                saw_pick_add = true;
+                assert!(cmd.contains("#{session_name}"));
+            }
+            if cmd.contains("close-pane") {
+                saw_close_pane = true;
+                assert!(cmd.contains("#{session_name}"));
+            }
+            if cmd.contains("toggle-auto") {
+                saw_toggle_auto = true;
+                assert!(cmd.contains("#{session_name}"));
+            }
+            i = end + 1;
+        } else {
+            i += 1;
+        }
+    }
+    assert!(saw_single_pane && saw_pick_add && saw_close_pane && saw_toggle_auto);
+}
+
+#[test]
+fn reconcile_lock_is_per_session_and_exclusive() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        local_user: "offline".into(),
+        remote_user: "offline".into(),
+        ssh_host: String::new(),
+        state_path: dir.path().join("state.json"),
+        executable: "slurm-log".into(),
+        sbatch_banks: Vec::new(),
+        clusters: Vec::new(),
+    };
+    let path_a = reconcile_lock_path(&config, "slurm-logs-a");
+    let path_b = reconcile_lock_path(&config, "slurm-logs-b");
+    assert_ne!(path_a, path_b);
+    let sanitized = reconcile_lock_path(&config, "a/b:c");
+    assert_eq!(
+        sanitized.file_name().and_then(|n| n.to_str()),
+        Some("reconcile-a_b_c.lock")
+    );
+
+    let lock = acquire_reconcile_lock(&config, "slurm-logs-a").unwrap();
+    let contender = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path_a)
+        .unwrap();
+    assert!(
+        rustix::fs::flock(&contender, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .is_err()
+    );
+    drop(lock);
+    assert!(
+        rustix::fs::flock(&contender, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok()
+    );
+}

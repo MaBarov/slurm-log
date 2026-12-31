@@ -132,6 +132,16 @@ pub(super) fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
+pub(super) fn catalog_generation(banks: &[bank::BankHealth]) -> String {
+    let generation_bytes = banks
+        .iter()
+        .flat_map(|bank| {
+            format!("{}:{:016x}:{}\n", bank.name, bank.fingerprint, bank.indexed_at).into_bytes()
+        })
+        .collect::<Vec<_>>();
+    sha256(&generation_bytes)
+}
+
 /// RFC3339 rendering of an epoch timestamp; empty for zero values.
 pub(super) fn iso_timestamp(epoch: i64) -> String {
     OffsetDateTime::from_unix_timestamp(epoch)

@@ -123,7 +123,7 @@ pub fn tools(config: &Config) -> Vec<Tool> {
         ),
         read_tool(
             "slurm_wait_job",
-            "Bounded server-side wait for a state change, completion, or log change of one exact owned job.",
+            "Wait server-side for an expected signal (state change, completion, target state, log change, or literal log pattern) on one exact owned job. Waits without a time limit by default so agents can run it in the background; stops immediately when a requested signal fires or timeout_seconds elapses.",
             object(
                 BTreeMap::from([
                     ("cluster", exact.clone()),
@@ -132,13 +132,38 @@ pub fn tools(config: &Config) -> Vec<Tool> {
                         "until",
                         json!({
                             "type":"array",
-                            "maxItems":3,
-                            "items":{"type":"string","enum":["state_change","completion","log_change"]},
+                            "maxItems":5,
+                            "items":{"type":"string","enum":["state_change","completion","log_change","target_state","log_pattern"]},
                             "default":["state_change"]
                         }),
                     ),
-                    ("timeout_seconds", bounded_integer(1, 40, 30)),
-                    ("poll_interval", bounded_integer(1, 10, 3)),
+                    (
+                        "target_states",
+                        json!({
+                            "type":"array",
+                            "maxItems":16,
+                            "items":{"type":"string","minLength":1,"maxLength":64},
+                            "description":"Optional Slurm states (prefix match, case-insensitive) that immediately end the wait, e.g. [\"RUNNING\", \"COMPLETED\", \"FAILED\"]."
+                        }),
+                    ),
+                    (
+                        "log_pattern",
+                        json!({
+                            "type":"string",
+                            "minLength":1,
+                            "maxLength":1024,
+                            "description":"Optional literal substring signal to watch for in the job log output."
+                        }),
+                    ),
+                    (
+                        "timeout_seconds",
+                        json!({
+                            "type":["integer","null"],
+                            "minimum":0,
+                            "description":"Optional positive deadline in seconds. Omit, pass null, or pass 0 to wait without a time limit."
+                        }),
+                    ),
+                    ("poll_interval", bounded_integer(1, 60, 3)),
                 ]),
                 &["cluster", "job_id"],
             ),

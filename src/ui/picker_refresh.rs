@@ -13,7 +13,7 @@
         };
         if live_filter.is_some() && last_refresh.elapsed() >= Duration::from_secs(refresh_interval)
         {
-            let changed = refresh(
+            match refresh(
                 config,
                 &live_filter,
                 history_mode,
@@ -23,13 +23,20 @@
                 &mut jobs,
                 &mut ledger,
                 &mut warnings,
-            );
-            last_refresh = Instant::now();
-            if changed {
-                redraw = true;
-                view_dirty = true;
-                catalog_dirty = true;
+            ) {
+                Ok(changed) => {
+                    if changed {
+                        redraw = true;
+                        view_dirty = true;
+                        catalog_dirty = true;
+                    }
+                }
+                Err(_) => {
+                    set_notice(&mut notice, "Refresh failed — press w");
+                    redraw = true;
+                }
             }
+            last_refresh = Instant::now();
         }
         if catalog_dirty {
             remember_selected(&mut known_jobs, &jobs, &selected);

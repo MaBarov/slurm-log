@@ -6,6 +6,7 @@ use std::{
     io::Write,
     os::unix::fs::OpenOptionsExt,
     path::Path,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use crate::model::Job;
@@ -13,6 +14,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const SCHEMA: u32 = 2;
 const MAX_STATE_BYTES: u64 = 64 * 1024 * 1024;
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn now_string() -> String {
     OffsetDateTime::now_utc()
@@ -218,7 +220,8 @@ fn update(path: &Path, mutate: impl FnOnce(&mut Ledger) -> bool) -> Result<Ledge
         return Ok(state);
     }
     let encoded = serde_json::to_vec(&state)?;
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
     let mut file = OpenOptions::new()
         .create(true)
         .truncate(true)

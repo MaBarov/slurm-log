@@ -378,19 +378,29 @@ fn supervision_returns_shell_interrupt_status_without_polling_scheduler() {
         clusters: Vec::new(),
     };
     let child = Command::new("sh").args(["-c", "sleep 1"]).spawn().unwrap();
+    let display_joined = Arc::new(AtomicBool::new(false));
+    let flag = display_joined.clone();
+    let display = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(20));
+        flag.store(true, Ordering::SeqCst);
+    });
     let interrupted = Arc::new(AtomicBool::new(true));
     let code = supervise_follower(
         &config,
         &Job::default(),
         false,
         child,
-        thread::spawn(|| {}),
+        display,
         interrupted,
         Duration::from_secs(1),
         || panic!("interrupted follower queried scheduler"),
     )
     .unwrap();
     assert_eq!(code, 130);
+    assert!(
+        display_joined.load(Ordering::SeqCst),
+        "supervise_follower must join display thread on SIGINT"
+    );
 }
 
 #[test]

@@ -57,6 +57,20 @@ fn detail_watcher(config: &Config, cluster: &str, job_id: &str) -> Vec<String> {
     values
 }
 
+fn parse_panes(stdout: &[u8]) -> Vec<Pane> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .filter_map(|line| {
+            let values: Vec<_> = line.splitn(3, '|').collect();
+            (values.len() == 3 && !values[1].is_empty() && !values[2].is_empty()).then(|| Pane {
+                id: values[0].into(),
+                cluster: values[1].into(),
+                job_id: values[2].into(),
+            })
+        })
+        .collect()
+}
+
 pub fn panes(session: &str) -> Result<Vec<Pane>> {
     let out = tmux([
         "list-panes",
@@ -68,17 +82,7 @@ pub fn panes(session: &str) -> Result<Vec<Pane>> {
     if !out.status.success() {
         return Ok(Vec::new());
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| {
-            let values: Vec<_> = line.splitn(3, '|').collect();
-            (values.len() == 3 && !values[1].is_empty() && !values[2].is_empty()).then(|| Pane {
-                id: values[0].into(),
-                cluster: values[1].into(),
-                job_id: values[2].into(),
-            })
-        })
-        .collect())
+    Ok(parse_panes(&out.stdout))
 }
 
 fn label(pane: &str, job: &Job) -> Result<()> {

@@ -1,3 +1,36 @@
+fn reconcile_lock_path(config: &Config, session: &str) -> std::path::PathBuf {
+    let dir = config
+        .state_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let safe_session: String = session
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    dir.join(format!("reconcile-{safe_session}.lock"))
+}
+
+fn acquire_reconcile_lock(config: &Config, session: &str) -> Result<std::fs::File> {
+    let path = reconcile_lock_path(config, session);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)?;
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)?;
+    Ok(file)
+}
+
 pub fn reconcile(
     config: &Config,
     session: &str,
@@ -8,6 +41,7 @@ pub fn reconcile(
     if jobs.is_empty() {
         bail!("at least one log must remain open");
     }
+    let _lock = acquire_reconcile_lock(config, session)?;
     // Auxiliary details panes are paired with the current layout. Close them
     // before a structural add/remove so tmux cannot tile them as log panes.
     close_details_for_session(session)?;
@@ -62,6 +96,9 @@ pub fn reconcile(
         }
         label(String::from_utf8_lossy(&out.stdout).trim(), job)?;
         current_keys.insert(key);
+        // Redistribute after every split so tmux does not repeatedly halve a
+        // single pane and hit its minimum size.
+        tmux(["select-layout", "-t", session, "tiled"])?;
     }
     if let Some(anchor) = anchor {
         tmux(["kill-pane", "-t", &anchor.id])?;
@@ -72,17 +109,24 @@ pub fn reconcile(
 
 pub fn session_command(action: &str, target: Option<&str>) -> Result<i32> {
     let out = tmux(["list-sessions", "-F", "#S"])?;
-    let sessions: Vec<_> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|name| name.starts_with("slurm-logs-"))
-        .map(str::to_string)
-        .collect();
+    let sessions: Vec<_> = if out.status.success() {
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|name| name.starts_with("slurm-logs-"))
+            .map(str::to_string)
+            .collect()
+    } else {
+        Vec::new()
+    };
     if action == "sessions" {
-        println!("{}", sessions.join("\n"));
+        if !sessions.is_empty() {
+            println!("{}", sessions.join("\n"));
+        }
         return Ok(if sessions.is_empty() { 1 } else { 0 });
     }
     if action == "close" && target == Some("all") {
         for session in sessions {
+            stop_monitor(&session);
             tmux(["kill-session", "-t", &session])?;
         }
         return Ok(0);
@@ -92,6 +136,7 @@ pub fn session_command(action: &str, target: Option<&str>) -> Result<i32> {
         .or_else(|| sessions.last().cloned())
         .ok_or_else(|| anyhow::anyhow!("no slurm-log session"))?;
     if action == "close" {
+        stop_monitor(&name);
         tmux(["kill-session", "-t", &name])?;
         return Ok(0);
     }
@@ -108,7 +153,17 @@ pub fn session_command(action: &str, target: Option<&str>) -> Result<i32> {
 }
 
 pub fn single_pane(session: &str) -> Result<bool> {
-    Ok(!confirmation_needed(panes(session)?.len()))
+    let out = tmux([
+        "list-panes",
+        "-t",
+        session,
+        "-F",
+        "#{pane_id}|#{@slurm_log_cluster}|#{@slurm_log_job_id}",
+    ])?;
+    if !out.status.success() {
+        return Ok(false);
+    }
+    Ok(!confirmation_needed(parse_panes(&out.stdout).len()))
 }
 
 fn confirmation_needed(log_panes: usize) -> bool {

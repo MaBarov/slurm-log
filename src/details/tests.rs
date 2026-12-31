@@ -351,3 +351,21 @@ fn slurm_time_sentinels_and_impossible_cpu_samples_are_not_displayed() {
     };
     assert_eq!(cpu_percent(&corrupt), "collecting…");
 }
+
+#[test]
+fn manual_refresh_runs_even_when_paused_but_stops_for_terminal_jobs() {
+    let now = Instant::now();
+    let active = Some(JobDetails {
+        terminal: false,
+        ..JobDetails::default()
+    });
+    let terminal = Some(JobDetails {
+        terminal: true,
+        ..JobDetails::default()
+    });
+    assert!(!should_refresh(true, false, &active, now, now));
+    assert!(should_refresh(true, true, &active, now, now));
+    assert!(!should_refresh(true, true, &terminal, now, now));
+    assert!(should_refresh(false, false, &active, now, now));
+    assert!(!should_refresh(false, false, &active, now, now + Duration::from_secs(1)));
+}

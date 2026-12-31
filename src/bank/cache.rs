@@ -94,19 +94,23 @@ fn load_bank_cache(config: &Config, root: &Path) -> Option<(ScanPayload, u64)> {
     .then_some((cache.payload, fingerprint))
 }
 
-fn store_bank_cache(config: &Config, root: &Path, payload: &ScanPayload) {
+fn store_bank_cache(config: &Config, root: &Path, payload: &ScanPayload) -> Option<u64> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
+
     if payload.error.is_some() {
-        return;
+        return None;
     }
-    let Some(fingerprint) = bank_tree_fingerprint(root) else {
-        return;
-    };
+    let fingerprint = bank_tree_fingerprint(root)?;
     let path = bank_cache_path(config, root);
-    let Some(parent) = path.parent() else { return };
+    let Some(parent) = path.parent() else {
+        return Some(fingerprint);
+    };
     if fs::create_dir_all(parent).is_err() {
-        return;
+        return Some(fingerprint);
     }
-    let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
+    let nonce = TEMP_NONCE.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_extension(format!("tmp.{}.{nonce}", std::process::id()));
     let result = OpenOptions::new()
         .create(true)
         .truncate(true)
@@ -127,9 +131,8 @@ fn store_bank_cache(config: &Config, root: &Path, payload: &ScanPayload) {
             .map_err(io::Error::other)?;
             writer.flush()
         });
-    if result.is_ok() {
-        let _ = fs::rename(&temporary, path);
-    } else {
-        let _ = fs::remove_file(temporary);
+    if result.is_err() || fs::rename(&temporary, path).is_err() {
+        let _ = fs::remove_file(&temporary);
     }
+    Some(fingerprint)
 }

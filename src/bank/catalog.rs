@@ -108,8 +108,8 @@ fn scan_all_inner(
                 Ok(mut payload) => {
                     payload.indexed_at = epoch_seconds();
                     payload.repo_commit = repo_head_commit(&configured.path);
-                    store_bank_cache(config, &configured.path, &payload);
-                    (payload, None)
+                    let fingerprint = store_bank_cache(config, &configured.path, &payload);
+                    (payload, fingerprint)
                 }
                 Err(error) => (
                     ScanPayload {

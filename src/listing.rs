@@ -47,23 +47,35 @@ fn render(jobs: &[Job], warnings: &[String]) {
     }
 }
 
+fn write_fzf_input(input: &mut impl std::io::Write, jobs: &[Job]) -> std::io::Result<()> {
+    for (index, job) in jobs.iter().enumerate() {
+        if let Err(error) = writeln!(
+            input,
+            "{index}\t{}\t{}\t{}\t{}",
+            job.cluster, job.id, job.state, job.name
+        ) {
+            if error.kind() == std::io::ErrorKind::BrokenPipe {
+                break;
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 fn choose_fzf(jobs: &[Job]) -> Result<Vec<Job>> {
-    use std::io::Write;
     let mut child = Command::new("fzf")
         .args(["-m", "--delimiter=\\t", "--with-nth=2..", "--prompt=logs> "])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    if let Some(input) = child.stdin.as_mut() {
-        for (index, job) in jobs.iter().enumerate() {
-            writeln!(
-                input,
-                "{index}\t{}\t{}\t{}\t{}",
-                job.cluster, job.id, job.state, job.name
-            )?;
-        }
+    if let Some(mut input) = child.stdin.take() {
+        write_fzf_input(&mut input, jobs)?;
     }
     let output = child.wait_with_output()?;
+    if !output.status.success() && !matches!(output.status.code(), Some(1 | 130)) {
+        bail!("fzf exited with status {}", output.status);
+    }
     let text = String::from_utf8_lossy(&output.stdout);
     Ok(text
         .lines()

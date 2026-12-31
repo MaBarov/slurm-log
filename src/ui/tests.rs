@@ -143,19 +143,39 @@ fn popup_rows_cover_every_state_group_selection_and_warning_mode() {
 #[test]
 fn cancellation_frame_lists_jobs_and_bounds_overflow() {
     let jobs: Vec<_> = (0..5).map(|id| job(&id.to_string(), "training")).collect();
-    let short = String::from_utf8(cancel_frame(&jobs, 20).unwrap()).unwrap();
+    let short = String::from_utf8(cancel_frame(&jobs, 80, 20).unwrap()).unwrap();
     assert!(short.contains("STOP 5 ACTIVE JOB(S)?"));
     assert!(!short.contains("… and"));
-    let bounded = String::from_utf8(cancel_frame(&jobs, 7).unwrap()).unwrap();
+    let bounded = String::from_utf8(cancel_frame(&jobs, 80, 7).unwrap()).unwrap();
     assert!(bounded.contains("… and 3 more"));
     assert!(bounded.contains("Press y to request scancel"));
+
+    // Tiny heights and narrow widths must truncate cleanly without panicking.
+    assert!(cancel_frame(&jobs, 80, 0).unwrap().is_empty());
+    let one = String::from_utf8(cancel_frame(&jobs, 20, 1).unwrap()).unwrap();
+    assert!(one.contains("STOP 5"));
+    let two = String::from_utf8(cancel_frame(&jobs, 20, 2).unwrap()).unwrap();
+    assert!(two.contains("Press y"));
+
+    let dirty = vec![Job {
+        id: "1".into(),
+        name: "bad\x1b[31m\nname".into(),
+        state: "RUNNING".into(),
+        ..Job::default()
+    }];
+    let safe = String::from_utf8(cancel_frame(&dirty, 80, 10).unwrap()).unwrap();
+    assert!(!safe.contains("\x1b[31m"));
+    assert!(safe.contains("\\x1b[31m\\nname"));
 }
 
 #[test]
 fn compact_rows_overwrite_the_width_without_clear_sequences() {
     assert_eq!(fit_popup_line("job", 6), "job   ");
-    assert_eq!(fit_popup_line("archive", 4), "arch");
+    assert_eq!(fit_popup_line("archive", 4), "arc…");
     assert_eq!(fit_popup_line("", 3), "   ");
+    assert_eq!(fit_popup_line("a中b", 3), "a… ");
+    assert_eq!(UnicodeWidthStr::width(fit_popup_line("中中中", 5).as_str()), 5);
+    assert_eq!(fit_popup_line("中", 0), "");
     assert_eq!(clip_line("abcdef", 5), "abc…");
 }
 
@@ -405,4 +425,39 @@ fn pane_catalog_retains_only_selected_archive_jobs() {
     restore_selected(&mut visible, &known, &selected, "all", false);
     assert_eq!(visible.len(), selected.len());
     eprintln!("pane catalog 50k jobs: selected-only={optimized:?}, clone-all={baseline_elapsed:?}");
+}
+
+#[test]
+fn warnings_and_search_query_are_sanitized_without_debug_quotes() {
+    let warning = popup_warning(&["scancel failed\nline two\x1b[31m".into()], true);
+    assert_eq!(warning, " | scancel failed\\nline two\\x1b[31m");
+
+    let footer = footer_text(3, 0, "train\nrun", &warning, "");
+    assert!(footer.contains("search=train\\nrun"));
+    assert!(!footer.contains("search=\""));
+}
+
+#[test]
+fn help_frame_and_search_prompt_truncate_to_terminal_width() {
+    let frame = help_frame(0, 20, 5);
+    assert_eq!(frame.len(), 5);
+    for line in &frame {
+        assert!(UnicodeWidthStr::width(line.as_str()) <= 19);
+    }
+    assert!(help_frame(0, 20, 0).is_empty());
+
+    let prompt = search_prompt_line("abc\x1b[2Jdefghijklmnop", 20);
+    assert!(!prompt.contains("\x1b[2J"));
+    assert!(UnicodeWidthStr::width(prompt.as_str()) <= 19);
+}
+
+#[test]
+fn record_refresh_error_sanitizes_and_deduplicates_consecutive_failures() {
+    let mut warnings = Vec::new();
+    assert!(record_refresh_error(&mut warnings, "boom\nline2"));
+    assert_eq!(warnings, vec!["refresh: boom\\nline2"]);
+    assert!(!record_refresh_error(&mut warnings, "boom\nline2"));
+    assert_eq!(warnings.len(), 1);
+    assert!(record_refresh_error(&mut warnings, "other error"));
+    assert_eq!(warnings.len(), 2);
 }

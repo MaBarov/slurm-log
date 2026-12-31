@@ -44,13 +44,13 @@ fn help_lines() -> &'static [&'static str] {
     ]
 }
 
-fn draw_help(offset: usize, previous: &mut Vec<String>) -> Result<()> {
-    let (_, height) = terminal::size()?;
-    let mut frame = vec![String::new(); height as usize];
+fn help_frame(offset: usize, width: u16, height: u16) -> Vec<String> {
     if height == 0 {
-        return Ok(());
+        return Vec::new();
     }
-    frame[0] = "slurm-log command reference".into();
+    let usable = width.saturating_sub(1) as usize;
+    let mut frame = vec![String::new(); height as usize];
+    frame[0] = truncate_display("slurm-log command reference", usable);
     let body_height = height.saturating_sub(2) as usize;
     for (slot, line) in frame
         .iter_mut()
@@ -58,9 +58,21 @@ fn draw_help(offset: usize, previous: &mut Vec<String>) -> Result<()> {
         .take(body_height)
         .zip(help_lines().iter().skip(offset))
     {
-        *slot = (*line).into();
+        *slot = truncate_display(line, usable);
     }
-    frame[height as usize - 1] = "↑↓/PgUp/PgDn scroll  ·  ? or Esc return  ·  q quit".into();
+    if height > 1 {
+        frame[height as usize - 1] =
+            truncate_display("↑↓/PgUp/PgDn scroll  ·  ? or Esc return  ·  q quit", usable);
+    }
+    frame
+}
+
+fn draw_help(offset: usize, previous: &mut Vec<String>) -> Result<()> {
+    let (width, height) = terminal::size()?;
+    if height == 0 {
+        return Ok(());
+    }
+    let frame = help_frame(offset, width, height);
     let mut out = Vec::new();
     for (line, content) in frame.iter().enumerate() {
         if previous.get(line) == Some(content) {
@@ -239,7 +251,14 @@ fn popup_warning(warnings: &[String], show: bool) -> String {
     if warnings.is_empty() {
         String::new()
     } else if show {
-        format!(" | {}", warnings.join("; "))
+        format!(
+            " | {}",
+            warnings
+                .iter()
+                .map(|w| crate::model::terminal_text(w))
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
     } else {
         format!(" | ⚠ {} warning(s) — press w", warnings.len())
     }
@@ -247,8 +266,8 @@ fn popup_warning(warnings: &[String], show: bool) -> String {
 
 fn fit_popup_line(text: &str, width: u16) -> String {
     let width = width as usize;
-    let mut line: String = text.chars().take(width).collect();
-    let used = line.chars().count();
+    let mut line = truncate_display(text, width);
+    let used = UnicodeWidthStr::width(line.as_str());
     line.extend(std::iter::repeat_n(' ', width.saturating_sub(used)));
     line
 }
@@ -280,8 +299,8 @@ fn group_row_text(row: &Row, selected: bool, focused: bool) -> String {
 }
 
 fn confirm_cancel(jobs: &[Job]) -> Result<bool> {
-    let (_, height) = terminal::size()?;
-    let out = cancel_frame(jobs, height)?;
+    let (width, height) = terminal::size()?;
+    let out = cancel_frame(jobs, width, height)?;
     io::stdout().write_all(&out)?;
     io::stdout().flush()?;
     loop {
@@ -296,35 +315,53 @@ fn confirm_cancel(jobs: &[Job]) -> Result<bool> {
     }
 }
 
-fn cancel_frame(jobs: &[Job], height: u16) -> Result<Vec<u8>> {
+fn cancel_frame(jobs: &[Job], width: u16, height: u16) -> Result<Vec<u8>> {
     let mut out = Vec::new();
+    if height == 0 {
+        return Ok(out);
+    }
+    let usable = width.saturating_sub(1) as usize;
+    let title = truncate_display(&format!("STOP {} ACTIVE JOB(S)?", jobs.len()), usable);
+    let prompt = truncate_display("Press y to request scancel · n/Esc returns", usable);
     execute!(
         out,
         cursor::MoveTo(0, 0),
         terminal::Clear(ClearType::All),
         SetAttribute(Attribute::Bold),
-        Print(format!("STOP {} ACTIVE JOB(S)?\r\n\r\n", jobs.len())),
+        Print(title),
         SetAttribute(Attribute::Reset)
     )?;
-    for job in jobs.iter().take(height.saturating_sub(5) as usize) {
-        execute!(
-            out,
-            Print(format!(
-                "  {}:{}  {:<12} {}\r\n",
-                job.cluster, job.id, job.state, job.name
-            ))
-        )?;
+    if height == 1 {
+        return Ok(out);
     }
-    if jobs.len() > height.saturating_sub(5) as usize {
-        execute!(
-            out,
-            Print(format!(
-                "  … and {} more\r\n",
-                jobs.len() - height.saturating_sub(5) as usize
-            ))
-        )?;
+    if height == 2 {
+        execute!(out, Print("\r\n"), Print(prompt))?;
+        return Ok(out);
     }
-    execute!(out, Print("\r\nPress y to request scancel · n/Esc returns"))?;
+    let limit = height.saturating_sub(5) as usize;
+    if height >= 4 {
+        execute!(out, Print("\r\n\r\n"))?;
+    } else {
+        execute!(out, Print("\r\n"))?;
+    }
+    for job in jobs.iter().take(limit) {
+        let row = format!(
+            "  {}:{}  {:<12} {}",
+            crate::model::terminal_text(&job.cluster),
+            crate::model::terminal_text(&job.id),
+            crate::model::terminal_text(&job.state),
+            crate::model::terminal_text(&job.name)
+        );
+        execute!(out, Print(truncate_display(&row, usable)), Print("\r\n"))?;
+    }
+    if jobs.len() > limit {
+        let more = format!("  … and {} more", jobs.len() - limit);
+        execute!(out, Print(truncate_display(&more, usable)), Print("\r\n"))?;
+    }
+    if height >= 5 {
+        execute!(out, Print("\r\n"))?;
+    }
+    execute!(out, Print(prompt))?;
     Ok(out)
 }
 

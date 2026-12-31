@@ -50,43 +50,68 @@ fn remove_stale_control_socket(host: &str) {
     }
 }
 
+fn is_ssh_transport_error(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<CommandExitError>()
+        .is_some_and(|exit| exit.code == Some(255))
+}
+
 fn ssh_retry(host: &str, remote: &str, input: Option<&[u8]>) -> Result<String> {
-    remove_stale_control_socket(host);
-    let attempt = |with_mux: bool| -> Result<String> {
-        let control_path = ssh_control_path(host).display().to_string();
-        let mut args: Vec<String> = vec![
-            "-o".into(),
-            "BatchMode=yes".into(),
-            "-o".into(),
-            "ConnectTimeout=8".into(),
-        ];
-        if with_mux {
-            args.extend([
+    ssh_retry_with(
+        host,
+        remote,
+        input,
+        |with_mux, host, remote, input| {
+            let control_path = ssh_control_path(host).display().to_string();
+            let mut args: Vec<String> = vec![
                 "-o".into(),
-                "ControlMaster=auto".into(),
+                "BatchMode=yes".into(),
                 "-o".into(),
-                "ControlPersist=120".into(),
-                "-o".into(),
-                format!("ControlPath={control_path}"),
-            ]);
-        }
-        args.push(host.into());
-        args.push(remote.into());
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        match input {
-            None => text("ssh", &refs),
-            Some(bytes) => text_with_input("ssh", &refs, bytes, None),
-        }
-    };
-    match attempt(true) {
+                "ConnectTimeout=8".into(),
+            ];
+            if with_mux {
+                args.extend([
+                    "-o".into(),
+                    "ControlMaster=auto".into(),
+                    "-o".into(),
+                    "ControlPersist=120".into(),
+                    "-o".into(),
+                    format!("ControlPath={control_path}"),
+                ]);
+            }
+            args.push(host.into());
+            args.push(remote.into());
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            match input {
+                None => text("ssh", &refs),
+                Some(bytes) => text_with_input("ssh", &refs, bytes, None),
+            }
+        },
+        remove_stale_control_socket,
+    )
+}
+
+fn ssh_retry_with(
+    host: &str,
+    remote: &str,
+    input: Option<&[u8]>,
+    mut attempt: impl FnMut(bool, &str, &str, Option<&[u8]>) -> Result<String>,
+    mut cleanup: impl FnMut(&str),
+) -> Result<String> {
+    cleanup(host);
+    match attempt(true, host, remote, input) {
         Ok(value) => Ok(value),
-        Err(first) => {
-            remove_stale_control_socket(host);
-            match attempt(true) {
+        Err(first) if is_ssh_transport_error(&first) => {
+            cleanup(host);
+            match attempt(true, host, remote, input) {
                 Ok(value) => Ok(value),
-                Err(_second) => attempt(false).context(first),
+                Err(second) if is_ssh_transport_error(&second) => {
+                    attempt(false, host, remote, input).context(first)
+                }
+                Err(second) => Err(second),
             }
         }
+        Err(first) => Err(first),
     }
 }
 

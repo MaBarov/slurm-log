@@ -123,7 +123,10 @@ fn start(config: &Config) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    command.spawn().context("start slurm-log daemon")?;
+    let mut child = command.spawn().context("start slurm-log daemon")?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 

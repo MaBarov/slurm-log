@@ -27,6 +27,24 @@ pub struct Preview {
 
 impl McpServer {
     pub fn dispatch_tool(&self, request: CallToolRequestParams, client: &str) -> CallToolResult {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        self.dispatch_tool_with_cancel(request, client, &cancel)
+    }
+
+    pub(super) fn dispatch_wait_tool(
+        &self,
+        request: CallToolRequestParams,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> CallToolResult {
+        self.dispatch_tool_with_cancel(request, "", cancel)
+    }
+
+    fn dispatch_tool_with_cancel(
+        &self,
+        request: CallToolRequestParams,
+        client: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> CallToolResult {
         let name = request.name.as_ref();
         let args = request.arguments.unwrap_or_default();
         let result = super::validation::tool_arguments(name, &args).and_then(|()| match name {
@@ -43,7 +61,7 @@ impl McpServer {
             "slurm_cancel_job" => self.cancel_job(&args, client),
             "slurm_doctor" => self.doctor(),
             "slurm_refresh_bank" => self.refresh_bank(),
-            "slurm_wait_job" => self.wait_job(&args),
+            "slurm_wait_job" => self.wait_job_cancellable(&args, cancel),
             "slurm_explain_pending" => self.explain_pending(&args),
             "slurm_adopt_job" => self.adopt_job(&args, client),
             _ => Err(anyhow::anyhow!("unknown tool {name}")),
@@ -285,18 +303,7 @@ impl McpServer {
             .map(|bank| bank.indexed_at)
             .max()
             .unwrap_or_default();
-        let generation_bytes = snapshot
-            .banks
-            .iter()
-            .flat_map(|bank| {
-                format!(
-                    "{}:{:016x}:{}\\n",
-                    bank.name, bank.fingerprint, bank.indexed_at
-                )
-                .into_bytes()
-            })
-            .collect::<Vec<_>>();
-        let generation = sha256(&generation_bytes);
+        let generation = catalog_generation(&snapshot.banks);
         let explanation = (needle.is_some() && total == 0).then(|| {
             format!(
                 "0 matches; catalog healthy; indexed at {}; local/uncommitted files not indexed; refresh or stage required",

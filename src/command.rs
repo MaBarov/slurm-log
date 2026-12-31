@@ -189,10 +189,32 @@ fn read_bounded(mut reader: impl Read, limit: usize) -> IoResult<(Vec<u8>, bool)
     Ok((stored, overflow))
 }
 
+#[derive(Debug)]
+struct CommandExitError {
+    code: Option<i32>,
+    stderr: String,
+}
+
+impl std::fmt::Display for CommandExitError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.stderr)
+    }
+}
+
+impl std::error::Error for CommandExitError {}
+
+fn command_exit_error(status: ExitStatus, stderr: &[u8]) -> anyhow::Error {
+    CommandExitError {
+        code: status.code(),
+        stderr: String::from_utf8_lossy(stderr).trim().to_string(),
+    }
+    .into()
+}
+
 pub fn text(program: &str, args: &[&str]) -> Result<String> {
     let out = output(program, args)?;
     if !out.status.success() {
-        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        return Err(command_exit_error(out.status, &out.stderr));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -237,16 +259,17 @@ fn text_with_input_limit(
     let (stderr, stderr_overflow) = stderr_reader
         .join()
         .map_err(|_| anyhow::anyhow!("stderr reader panicked"))??;
-    input_writer
+    let write_result = input_writer
         .join()
-        .map_err(|_| anyhow::anyhow!("stdin writer panicked"))??;
+        .map_err(|_| anyhow::anyhow!("stdin writer panicked"))?;
     let status = status?;
     if stdout_overflow || stderr_overflow {
         bail!("{program} output exceeded safety limit");
     }
     if !status.success() {
-        bail!("{}", String::from_utf8_lossy(&stderr).trim());
+        return Err(command_exit_error(status, &stderr));
     }
+    write_result?;
     Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
@@ -394,5 +417,88 @@ mod tests {
         let path2 = ssh_control_path("login.cluster.local");
         assert_eq!(path1, path2);
         assert!(path1.to_string_lossy().contains("slurm-log-"));
+    }
+
+    #[test]
+    fn ssh_retry_only_retries_and_cleans_socket_on_transport_errors() {
+        let mut attempts = Vec::new();
+        let mut cleanups = 0;
+        let err = ssh_retry_with(
+            "host",
+            "cmd",
+            None,
+            |with_mux, _, _, _| {
+                attempts.push(with_mux);
+                Err(CommandExitError {
+                    code: Some(1),
+                    stderr: "squeue: invalid option".into(),
+                }
+                .into())
+            },
+            |_| cleanups += 1,
+        )
+        .unwrap_err();
+        assert_eq!(attempts, vec![true]);
+        assert_eq!(cleanups, 1);
+        assert!(format!("{err:#}").contains("invalid option"));
+
+        attempts.clear();
+        cleanups = 0;
+        let err = ssh_retry_with(
+            "host",
+            "cmd",
+            None,
+            |with_mux, _, _, _| {
+                attempts.push(with_mux);
+                Err(anyhow::anyhow!("ssh exceeded the 30s command deadline"))
+            },
+            |_| cleanups += 1,
+        )
+        .unwrap_err();
+        assert_eq!(attempts, vec![true]);
+        assert_eq!(cleanups, 1);
+        assert!(format!("{err:#}").contains("deadline"));
+
+        attempts.clear();
+        cleanups = 0;
+        let out = ssh_retry_with(
+            "host",
+            "cmd",
+            None,
+            |with_mux, _, _, _| {
+                attempts.push(with_mux);
+                if with_mux {
+                    Err(CommandExitError {
+                        code: Some(255),
+                        stderr: "ControlSocket dead".into(),
+                    }
+                    .into())
+                } else {
+                    Ok("recovered".into())
+                }
+            },
+            |_| cleanups += 1,
+        )
+        .unwrap();
+        assert_eq!(out, "recovered");
+        assert_eq!(attempts, vec![true, true, false]);
+        assert_eq!(cleanups, 2);
+    }
+
+    #[test]
+    fn early_exit_stderr_is_not_masked_by_stdin_broken_pipe() {
+        let big_input = vec![b'x'; 256 * 1024];
+        let error = text_with_input_limit(
+            "sh",
+            &["-c", "printf 'real stderr error' >&2; exit 3"],
+            &big_input,
+            None,
+            1024,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("real stderr error"),
+            "unexpected error: {error:#}"
+        );
     }
 }

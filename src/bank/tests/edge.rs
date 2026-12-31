@@ -111,11 +111,16 @@ fn cache_write_failures_leave_no_partial_payload() {
     let mut unwritable = config(Vec::new());
     unwritable.state_path = directory.path().join("state/state.json");
     let cache = bank_cache_path(&unwritable, &root);
-    fs::create_dir_all(cache.parent().unwrap()).unwrap();
-    let temporary = cache.with_extension(format!("tmp.{}", std::process::id()));
-    fs::create_dir(&temporary).unwrap();
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("blocker"), b"x").unwrap();
     store_bank_cache(&unwritable, &root, &payload);
-    assert!(!cache.exists());
+    assert!(cache.is_dir());
+    let temp_leftovers = fs::read_dir(cache.parent().unwrap())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp."))
+        .count();
+    assert_eq!(temp_leftovers, 0);
 }
 
 #[test]

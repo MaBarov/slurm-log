@@ -128,13 +128,20 @@ pub(super) fn fallback_text(name: &str, value: &Value) -> String {
             value["total"].as_u64().unwrap_or(0),
             value["banks"].as_array().map_or(0, Vec::len)
         ),
-        "slurm_wait_job" => format!(
-            "state {} -> {}; changed {}, elapsed {}s",
-            value["initial_state"].as_str().unwrap_or("?"),
-            value["final_state"].as_str().unwrap_or("?"),
-            value["changed"].as_bool().unwrap_or(false),
-            value["elapsed_seconds"].as_u64().unwrap_or(0)
-        ),
+        "slurm_wait_job" => {
+            let base = format!(
+                "state {} -> {}; changed {}, elapsed {}s",
+                value["initial_state"].as_str().unwrap_or("?"),
+                value["final_state"].as_str().unwrap_or("?"),
+                value["changed"].as_bool().unwrap_or(false),
+                value["elapsed_seconds"].as_u64().unwrap_or(0)
+            );
+            if let Some(signal) = value.get("signal").and_then(Value::as_str) {
+                format!("{base}, signal {signal}")
+            } else {
+                base
+            }
+        }
         "slurm_explain_pending" => format!(
             "pending {}, reason {}, requested partition {}",
             value["pending"].as_bool().unwrap_or(false),

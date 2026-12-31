@@ -30,8 +30,7 @@ pub fn run(config: &Config, cluster: &str, id: &str, compact: bool) -> Result<()
     let mut gpu = VecDeque::with_capacity(40);
     let mut prev_cpu_sample: Option<(Instant, u64)> = None;
     loop {
-        if !paused && !current.as_ref().is_some_and(|item| item.terminal) && Instant::now() >= next
-        {
+        if should_refresh(paused, manual_refresh, &current, Instant::now(), next) {
             let previous_sample = current.as_ref().map(|details| details.sampled_at.clone());
             let requested_manually = manual_refresh;
             manual_refresh = false;
@@ -142,6 +141,18 @@ pub fn run(config: &Config, cluster: &str, id: &str, compact: bool) -> Result<()
         }
     }
 }
+fn should_refresh(
+    paused: bool,
+    manual_refresh: bool,
+    current: &Option<JobDetails>,
+    now: Instant,
+    next: Instant,
+) -> bool {
+    (!paused || manual_refresh)
+        && !current.as_ref().is_some_and(|item| item.terminal)
+        && now >= next
+}
+
 fn error_details(cluster: &str, id: &str, error: &str) -> JobDetails {
     JobDetails {
         cluster: cluster.into(),

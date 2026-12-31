@@ -100,10 +100,41 @@ pub fn toggle_details(config: &Config, focused: &str) -> Result<()> {
             &job_name,
         ]);
     }
-    tmux(metadata)?;
-    tmux(["select-pane", "-t", &pane, "-T", "job details"])?;
-    tmux(["select-pane", "-t", &pane, "-P", "bg=colour235"])?;
-    tmux(["select-pane", "-t", &pane])?;
+    metadata.extend([
+        ";",
+        "select-pane",
+        "-t",
+        &pane,
+        "-T",
+        "job details",
+        ";",
+        "select-pane",
+        "-t",
+        &pane,
+        "-P",
+        "bg=colour235",
+        ";",
+        "select-pane",
+        "-t",
+        &pane,
+    ]);
+    let status = tmux(metadata);
+    let ok = status
+        .as_ref()
+        .is_ok_and(|output| output.status.success());
+    if !ok {
+        let _ = tmux(["kill-pane", "-t", &pane]);
+        let output = status?;
+        let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        bail!(
+            "could not configure the details pane{}",
+            if reason.is_empty() {
+                String::new()
+            } else {
+                format!(": {reason}")
+            }
+        );
+    }
     Ok(())
 }
 
@@ -172,23 +203,77 @@ pub fn auto_enabled(session: &str) -> Result<bool> {
     Ok(out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "on")
 }
 
+fn parse_monitor_pid(raw: &str) -> Option<i32> {
+    let pid: i32 = raw.trim().parse().ok()?;
+    (pid > 1).then_some(pid)
+}
+
+fn is_monitor_cmdline(cmdline: &[u8]) -> bool {
+    if cmdline.is_empty() {
+        return false;
+    }
+    let parts: Vec<&[u8]> = cmdline
+        .split(|&b| b == 0)
+        .filter(|part| !part.is_empty())
+        .collect();
+    let has_subcommand = parts.iter().any(|part| *part == b"auto-monitor");
+    let is_slurm_log = parts.first().is_some_and(|exe| {
+        let s = String::from_utf8_lossy(exe);
+        std::path::Path::new(s.as_ref())
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.contains("slurm-log"))
+    });
+    has_subcommand && is_slurm_log
+}
+
+fn is_slurm_log_monitor_pid(pid: i32) -> bool {
+    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    is_monitor_cmdline(&cmdline)
+}
+
+pub fn stop_monitor(session: &str) {
+    if let Ok(out) = tmux(["show-options", "-v", "-t", session, "@slurm_log_monitor_pid"])
+        && out.status.success()
+        && let Some(pid) = parse_monitor_pid(&String::from_utf8_lossy(&out.stdout))
+        && is_slurm_log_monitor_pid(pid)
+        && let Some(raw) = rustix::process::Pid::from_raw(pid)
+    {
+        let _ = rustix::process::kill_process(raw, rustix::process::Signal::Term);
+    }
+    let _ = tmux(["set-option", "-u", "-t", session, "@slurm_log_monitor_pid"]);
+}
+
 pub fn start_monitor(config: &Config, session: &str) -> Result<()> {
-    let mut command = Command::new(&config.executable);
-    command
+    stop_monitor(session);
+    // Launch detached via a short-lived shell that prints the child PID and exits,
+    // so this parent immediately reaps the shell and never accumulates zombies.
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("\"$@\" </dev/null >/dev/null 2>&1 & echo $!")
+        .arg("--")
+        .arg(&config.executable)
         .args(config.child_args())
-        .args(["auto-monitor", session]);
-    command
+        .args(["auto-monitor", session])
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let child = command.spawn()?;
-    tmux([
-        "set-option",
-        "-t",
-        session,
-        "@slurm_log_monitor_pid",
-        &child.id().to_string(),
-    ])?;
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        bail!("failed to start auto-monitor");
+    }
+    let pid = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if parse_monitor_pid(&pid).is_some() {
+        tmux([
+            "set-option",
+            "-t",
+            session,
+            "@slurm_log_monitor_pid",
+            &pid,
+        ])?;
+    }
     Ok(())
 }
 
@@ -204,6 +289,8 @@ pub fn toggle_auto(config: &Config, session: &str) -> Result<()> {
     crate::state::Ledger::set_auto_add(&config.state_path, enabled)?;
     if enabled {
         start_monitor(config, session)?;
+    } else {
+        stop_monitor(session);
     }
     tmux([
         "display-message",

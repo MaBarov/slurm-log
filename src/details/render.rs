@@ -72,7 +72,7 @@ fn draw(
                 if details.stale_error.is_empty() {
                     String::new()
                 } else {
-                    format!(" · stale: {}", details.stale_error)
+                    format!(" · stale: {}", crate::model::terminal_text(&details.stale_error))
                 }
             )),
             SetAttribute(Attribute::Reset)
@@ -191,7 +191,7 @@ fn draw(
             if details.stale_error.is_empty() {
                 String::new()
             } else {
-                format!(" · stale: {}", details.stale_error)
+                format!(" · stale: {}", crate::model::terminal_text(&details.stale_error))
             }
         )),
         SetAttribute(Attribute::Reset)

@@ -117,6 +117,19 @@ fn store_log(cache: &LogCache, key: String, mut data: LogData) -> LogData {
         }
     });
     data.generation = effective_generation(&base_generation, generation_epoch);
+    let preserve_previous = entries.get(&key).is_some_and(|previous| {
+        previous.data.status == "available"
+            && data.status == "available"
+            && previous.data.generation == data.generation
+            && previous.data.size == data.size
+            && previous.data.bytes.len() > data.bytes.len()
+    });
+    if preserve_previous {
+        if let Some(previous) = entries.get_mut(&key) {
+            previous.last_access = Instant::now();
+        }
+        return data;
+    }
     let now = Instant::now();
     entries.insert(
         key,
@@ -253,5 +266,40 @@ mod log_cache_tests {
         let entries = cache.lock().unwrap();
         assert_eq!(entries.len(), MAX_LOG_JOBS);
         assert!(!entries.contains_key("alpha\u{0}0"));
+    }
+
+    #[test]
+    fn smaller_window_does_not_overwrite_larger_cached_window_for_same_generation_and_size() {
+        let cache: LogCache = Arc::new(Mutex::new(HashMap::new()));
+        let key = "alpha\u{0}123".to_string();
+        let _ = store_log(
+            &cache,
+            key.clone(),
+            LogData {
+                status: "available".into(),
+                generation: "gen1".into(),
+                size: 10,
+                offset: 0,
+                bytes: b"0123456789".to_vec(),
+                ..LogData::default()
+            },
+        );
+        let returned = store_log(
+            &cache,
+            key.clone(),
+            LogData {
+                status: "available".into(),
+                generation: "gen1".into(),
+                size: 10,
+                offset: 6,
+                bytes: b"6789".to_vec(),
+                ..LogData::default()
+            },
+        );
+        assert_eq!(returned.bytes, b"6789");
+        let entries = cache.lock().unwrap();
+        let cached = entries.get(&key).unwrap();
+        assert_eq!(cached.data.bytes, b"0123456789");
+        assert_eq!(cached.data.offset, 0);
     }
 }

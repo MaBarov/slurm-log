@@ -1,9 +1,43 @@
+static SESSION_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn next_session_name() -> Result<String> {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let seq = SESSION_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(format!("slurm-logs-{nanos}-{}-{seq}", std::process::id()))
+}
+
+struct SessionGuard<'a> {
+    session: &'a str,
+    armed: bool,
+}
+
+impl<'a> SessionGuard<'a> {
+    fn new(session: &'a str) -> Self {
+        Self {
+            session,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SessionGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            stop_monitor(self.session);
+            let _ = tmux(["kill-session", "-t", self.session]);
+        }
+    }
+}
+
 pub fn open(config: &Config, jobs: &[Job], lines: usize, show_log_warnings: bool) -> Result<i32> {
     if jobs.is_empty() {
         return Ok(0);
     }
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let session = format!("slurm-logs-{stamp}-{}", std::process::id());
+    let session = next_session_name()?;
     let mut args = vec![
         "new-session".into(),
         "-d".into(),
@@ -29,6 +63,7 @@ pub fn open(config: &Config, jobs: &[Job], lines: usize, show_log_warnings: bool
     if !first.status.success() {
         bail!("tmux new-session failed");
     }
+    let mut guard = SessionGuard::new(&session);
     let first_pane = String::from_utf8_lossy(
         &tmux(["display-message", "-p", "-t", &session, "#{pane_id}"])?.stdout,
     )
@@ -40,7 +75,6 @@ pub fn open(config: &Config, jobs: &[Job], lines: usize, show_log_warnings: bool
     first_watcher.extend(watcher(config, &jobs[0], lines, show_log_warnings));
     let started = tmux(first_watcher)?;
     if !started.status.success() {
-        let _ = tmux(["kill-session", "-t", &session]);
         return Err(first_watcher_error(&started.stderr));
     }
     for job in &jobs[1..] {
@@ -48,7 +82,6 @@ pub fn open(config: &Config, jobs: &[Job], lines: usize, show_log_warnings: bool
         let out = tmux(args)?;
         if !out.status.success() {
             let opened = panes(&session).map_or(1, |panes| panes.len());
-            let _ = tmux(["kill-session", "-t", &session]);
             return Err(split_watcher_error(&out.stderr, opened, jobs.len()));
         }
         label(String::from_utf8_lossy(&out.stdout).trim(), job)?;
@@ -57,6 +90,7 @@ pub fn open(config: &Config, jobs: &[Job], lines: usize, show_log_warnings: bool
         tmux(["select-layout", "-t", &session, "tiled"])?;
     }
     tmux(["select-layout", "-t", &session, "tiled"])?;
+    guard.disarm();
     let action = if env::var_os("TMUX").is_some() {
         "switch-client"
     } else {
@@ -114,7 +148,19 @@ fn split_watcher_error(stderr: &[u8], opened: usize, total: usize) -> anyhow::Er
         }
     )
 }
-fn setup(config: &Config, session: &str) -> Result<()> {
+fn quoted_exe_and_args(config: &Config) -> String {
+    let mut parts =
+        vec![shell_words::quote(&config.executable.display().to_string()).into_owned()];
+    parts.extend(
+        config
+            .child_args()
+            .into_iter()
+            .map(|v| shell_words::quote(&v).into_owned()),
+    );
+    parts.join(" ")
+}
+
+fn setup_batch(config: &Config, session: &str, auto_add_enabled: bool) -> Vec<String> {
     let mut batch: Vec<String> = Vec::with_capacity(128);
     let mut push_cmd = |args: &[&str]| {
         if !batch.is_empty() {
@@ -177,17 +223,8 @@ fn setup(config: &Config, session: &str) -> Result<()> {
         "display-message -d 1500 'Copied to clipboard'",
     ]);
 
-    let popup = format!(
-        "SLURM_LOG_POPUP=1 {} {} pick-add {}",
-        shell_words::quote(&config.executable.display().to_string()),
-        config
-            .child_args()
-            .into_iter()
-            .map(|v| shell_words::quote(&v).into_owned())
-            .collect::<Vec<_>>()
-            .join(" "),
-        session
-    );
+    let cmd = quoted_exe_and_args(config);
+    let popup = format!("SLURM_LOG_POPUP=1 {cmd} pick-add '#{{session_name}}'");
     for key in ["j", "a"] {
         push_cmd(&[
             "bind-key",
@@ -204,61 +241,32 @@ fn setup(config: &Config, session: &str) -> Result<()> {
         ]);
     }
 
-    let details = format!(
-        "{} {} toggle-details '#{{pane_id}}'",
-        shell_words::quote(&config.executable.display().to_string()),
-        config
-            .child_args()
-            .into_iter()
-            .map(|v| shell_words::quote(&v).into_owned())
-            .collect::<Vec<_>>()
-            .join(" "),
-    );
+    let details = format!("{cmd} toggle-details '#{{pane_id}}'");
     push_cmd(&["bind-key", "i", "run-shell", &details]);
 
-    let close_pane = format!(
-        "{} {} close-pane {} '#{{pane_id}}'",
-        shell_words::quote(&config.executable.display().to_string()),
-        config
-            .child_args()
-            .into_iter()
-            .map(|value| shell_words::quote(&value).into_owned())
-            .collect::<Vec<_>>()
-            .join(" "),
-        shell_words::quote(session)
-    );
+    let close_pane = format!("{cmd} close-pane '#{{session_name}}' '#{{pane_id}}'");
     push_cmd(&["bind-key", "x", "run-shell", &close_pane]);
 
-    let toggle = format!(
-        "{} {} toggle-auto {}",
-        shell_words::quote(&config.executable.display().to_string()),
-        config
-            .child_args()
-            .into_iter()
-            .map(|v| shell_words::quote(&v).into_owned())
-            .collect::<Vec<_>>()
-            .join(" "),
-        session
-    );
+    let toggle = format!("{cmd} toggle-auto '#{{session_name}}'");
     push_cmd(&["bind-key", "A", "run-shell", &toggle]);
 
-    let single = format!(
-        "{} single-pane {}",
-        shell_words::quote(&config.executable.display().to_string()),
-        shell_words::quote(session)
-    );
-    let close = format!("kill-session -t {session}");
+    let single = format!("{cmd} single-pane '#{{session_name}}'");
+    let close = "kill-session -t #{session_name}";
     let confirm = format!(
-        "confirm-before -p 'Close the entire slurm-log workspace? (y/n)' '{}'",
-        close
+        "confirm-before -p 'Close the entire slurm-log workspace? (y/n)' '{close}'"
     );
     push_cmd(&["unbind-key", "-q", "Q"]);
-    push_cmd(&["bind-key", "q", "if-shell", &single, &close, &confirm]);
+    push_cmd(&["bind-key", "q", "if-shell", &single, close, &confirm]);
 
-    let ledger = crate::state::Ledger::load(&config.state_path)?;
-    let auto_add_val = if ledger.auto_add_default { "on" } else { "off" };
+    let auto_add_val = if auto_add_enabled { "on" } else { "off" };
     push_cmd(&["set-option", "-t", session, "@slurm_log_auto_add", auto_add_val]);
 
+    batch
+}
+
+fn setup(config: &Config, session: &str) -> Result<()> {
+    let ledger = crate::state::Ledger::load(&config.state_path)?;
+    let batch = setup_batch(config, session, ledger.auto_add_default);
     tmux(batch)?;
 
     if ledger.auto_add_default {

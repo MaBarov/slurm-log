@@ -63,11 +63,20 @@ fn legacy_cache_path(config: &Config, name: &str) -> PathBuf {
         .join(format!("{name}-cache.json"))
 }
 
+static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn queue_cache_name(cluster: &str) -> String {
     // The queue payload gained the interactive marker in v2. A versioned
     // namespace prevents long-lived panes from an older binary from
     // continually overwriting the new daemon's cache during rolling updates.
     format!("queue-v3-{cluster}")
+}
+
+fn recent_cache_name(cluster: &str, archive_days: Option<i64>) -> String {
+    archive_days.map_or_else(
+        || format!("recent-v2-{cluster}"),
+        |days| format!("archive-v2-{cluster}-{days}d"),
+    )
 }
 
 fn cached_jobs(path: &Path, ttl: Duration) -> Option<Vec<Job>> {
@@ -150,7 +159,8 @@ fn store_jobs(path: &Path, jobs: &[Job]) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
+    let seq = TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
     if OpenOptions::new()
         .create(true)
         .truncate(true)
@@ -190,9 +200,14 @@ pub fn invalidate_caches(config: &Config) {
             let _ = fs::remove_file(cache_path(config, &name));
             let _ = fs::remove_file(legacy_cache_path(config, &name));
         }
-        let name = format!("archive-{}-{}d", cluster.name, archive_horizon_days());
-        let _ = fs::remove_file(cache_path(config, &name));
-        let _ = fs::remove_file(legacy_cache_path(config, &name));
+        let archive_days = archive_horizon_days();
+        for name in [
+            format!("archive-{}-{archive_days}d", cluster.name),
+            recent_cache_name(&cluster.name, Some(archive_days)),
+        ] {
+            let _ = fs::remove_file(cache_path(config, &name));
+            let _ = fs::remove_file(legacy_cache_path(config, &name));
+        }
     }
 }
 
@@ -340,10 +355,7 @@ pub fn recent(config: &Config, cluster: &str, archive: bool) -> Result<Vec<Job>>
         return Ok(Vec::new());
     }
     let archive_days = archive.then(archive_horizon_days);
-    let cache_name = archive_days.map_or_else(
-        || format!("recent-v2-{cluster}"),
-        |days| format!("archive-v2-{cluster}-{days}d"),
-    );
+    let cache_name = recent_cache_name(cluster, archive_days);
     let cache = cache_path(config, &cache_name);
     let ttl = if archive {
         ARCHIVE_CACHE_TTL

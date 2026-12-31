@@ -208,6 +208,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
     env::var_os("PATH")?
         .to_string_lossy()
         .split(':')
+        .filter(|directory| !directory.is_empty())
         .find_map(|directory| {
             let path = Path::new(directory).join(name);
             let metadata = fs::metadata(&path).ok()?;

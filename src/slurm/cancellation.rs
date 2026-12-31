@@ -23,15 +23,17 @@ pub fn fresh_cancellable_job(config: &Config, cluster: &str, id: &str) -> Result
     )?)?;
     if metadata.id != id {
         bail!(
-            "fresh scheduler metadata identified job {:?}, not requested job {id:?}",
-            metadata.id
+            "fresh scheduler metadata identified job {}, not requested job {}",
+            terminal_text(&metadata.id),
+            terminal_text(id)
         );
     }
     if metadata.owner != target.user {
         bail!(
-            "fresh scheduler metadata says job {id} belongs to {:?}, not configured user {:?}",
-            metadata.owner,
-            target.user
+            "fresh scheduler metadata says job {} belongs to {}, not configured user {}",
+            terminal_text(id),
+            terminal_text(&metadata.owner),
+            terminal_text(&target.user)
         );
     }
     let structured = Job {

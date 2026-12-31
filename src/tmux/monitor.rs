@@ -149,6 +149,7 @@ fn monitor_additions(
 fn close_job_pane(session: &str, cluster: &str, job_id: &str) -> Result<()> {
     for pane in panes(session)? {
         if pane.cluster == cluster && pane.job_id == job_id {
+            close_details_for_parent(&pane.id);
             tmux(["kill-pane", "-t", &pane.id])?;
         }
     }

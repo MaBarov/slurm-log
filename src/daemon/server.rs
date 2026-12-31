@@ -179,15 +179,25 @@ fn dispatch_request(
             crate::slurm::validate_query(&cluster, &filter)?;
             let key = cache_key(&cluster, archive);
             if force {
+                let now = Instant::now();
                 let throttled = {
                     let mut entries = cache.lock().unwrap_or_else(|error| error.into_inner());
-                    entries.get_mut(&key).and_then(|entry| {
-                        entry.last_access = Instant::now();
-                        entry
-                            .last_force
-                            .is_some_and(|last| last.elapsed() < FORCED_DETAIL_MINIMUM)
-                            .then(|| Arc::clone(&entry.reply))
-                    })
+                    if let Some(entry) = entries.get_mut(&key) {
+                        entry.last_access = now;
+                        if entry.refreshing
+                            || entry
+                                .last_force
+                                .is_some_and(|last| last.elapsed() < FORCED_DETAIL_MINIMUM)
+                        {
+                            Some(Arc::clone(&entry.reply))
+                        } else {
+                            entry.last_force = Some(now);
+                            entry.refreshing = true;
+                            None
+                        }
+                    } else {
+                        None
+                    }
                 };
                 if let Some(snapshot) = throttled {
                     write_filtered_reply(config, stream, &snapshot, &cluster, &filter)?;
@@ -212,44 +222,66 @@ fn dispatch_request(
             }
             if force {
                 crate::slurm::invalidate_caches(config);
-                cache
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .remove(&key);
             }
-            let canonical = match crate::slurm::all_jobs_direct(config, &cluster, "all", archive) {
-                Ok((jobs, ledger, warnings)) => Reply {
-                    jobs,
-                    ledger,
-                    warnings,
-                    error: None,
-                    details: None,
-                },
-                Err(error) => Reply {
-                    error: Some(format!("{error:#}")),
-                    ..empty_reply()
-                },
-            };
+            let result = crate::slurm::all_jobs_direct(config, &cluster, "all", archive);
+            let canonical = apply_query_result(cache, key, &cluster, archive, force, result);
             write_filtered_reply(config, stream, &canonical, &cluster, &filter)?;
-            let now = Instant::now();
-            let mut entries = cache.lock().unwrap_or_else(|error| error.into_inner());
-            entries.insert(
-                key,
-                CachedReply {
-                    created: now,
-                    last_access: now,
-                    refreshing: false,
-                    last_force: force.then_some(now),
-                    reply: Arc::new(canonical),
-                },
-            );
-            invalidate_older_combined(&mut entries, &cluster, archive, now);
             return Ok(());
         }
     };
     write_reply(stream, &reply)?;
     Ok(())
 }
+fn apply_query_result(
+    cache: &SharedCache,
+    key: String,
+    cluster: &str,
+    archive: bool,
+    force: bool,
+    result: Result<(Vec<Job>, Ledger, Vec<String>)>,
+) -> Reply {
+    let now = Instant::now();
+    let mut entries = cache.lock().unwrap_or_else(|error| error.into_inner());
+    match result {
+        Ok((jobs, ledger, warnings)) => {
+            let reply = Reply {
+                jobs,
+                ledger,
+                warnings,
+                error: None,
+                details: None,
+            };
+            let last_force = force
+                .then_some(now)
+                .or_else(|| entries.get(&key).and_then(|entry| entry.last_force));
+            entries.insert(
+                key,
+                CachedReply {
+                    created: now,
+                    last_access: now,
+                    refreshing: false,
+                    last_force,
+                    reply: Arc::new(reply.clone()),
+                },
+            );
+            invalidate_older_combined(&mut entries, cluster, archive, now);
+            reply
+        }
+        Err(error) => {
+            if let Some(entry) = entries.get_mut(&key) {
+                entry.refreshing = false;
+                if force {
+                    entry.last_force = Some(now);
+                }
+            }
+            Reply {
+                error: Some(format!("{error:#}")),
+                ..empty_reply()
+            }
+        }
+    }
+}
+
 fn validate_peer_credentials(stream: &UnixStream) -> Result<()> {
     let peer = rustix::net::sockopt::get_socket_peercred(stream)?;
     if peer.uid != rustix::process::getuid() {

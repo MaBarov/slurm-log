@@ -31,10 +31,7 @@ fn direct_aggregation_uses_complete_archive_caches_and_filters_canonically() {
         }],
     );
     store_jobs(
-        &cache_path(
-            &config,
-            &format!("archive-local-{}d", archive_horizon_days()),
-        ),
+        &cache_path(&config, &recent_cache_name("local", Some(archive_horizon_days()))),
         &[Job {
             cluster: "local".into(),
             id: "1".into(),
@@ -109,4 +106,61 @@ fn terminal_lookup_rejects_bad_ids_and_unknown_clusters_before_process_spawn() {
         ..Job::default()
     };
     assert_eq!(final_details(&config, &job), job);
+}
+
+#[test]
+fn recent_cache_name_matches_between_recent_aggregate_and_invalidation() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = Config {
+        local_user: "offline".into(),
+        remote_user: "offline".into(),
+        ssh_host: String::new(),
+        state_path: directory.path().join("state.json"),
+        executable: PathBuf::from("slurm-log"),
+        sbatch_banks: Vec::new(),
+        clusters: vec![crate::config::ClusterConfig {
+            name: "alpha".into(),
+            controller: None,
+            transport: "local".into(),
+            user: "offline".into(),
+            ssh_host: String::new(),
+            working_directory: directory.path().into(),
+            accounting: true,
+        }],
+    };
+    assert_eq!(recent_cache_name("alpha", None), "recent-v2-alpha");
+    assert_eq!(recent_cache_name("alpha", Some(30)), "archive-v2-alpha-30d");
+
+    store_jobs(
+        &cache_path(&config, &queue_cache_name("alpha")),
+        &[Job {
+            cluster: "alpha".into(),
+            id: "10".into(),
+            state: "RUNNING".into(),
+            ..Job::default()
+        }],
+    );
+    let recent_path = cache_path(&config, &recent_cache_name("alpha", None));
+    store_jobs(
+        &recent_path,
+        &[Job {
+            cluster: "alpha".into(),
+            id: "9".into(),
+            state: "COMPLETED".into(),
+            ..Job::default()
+        }],
+    );
+    let archive_path = cache_path(&config, &recent_cache_name("alpha", Some(archive_horizon_days())));
+    store_jobs(&archive_path, &[]);
+
+    let (jobs, _, warnings) = all_jobs_direct(&config, "alpha", "all", false).unwrap();
+    assert_eq!(
+        jobs.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(),
+        ["10", "9"]
+    );
+    assert!(warnings.is_empty());
+
+    invalidate_caches(&config);
+    assert!(!recent_path.exists());
+    assert!(!archive_path.exists());
 }

@@ -272,11 +272,13 @@ fn scan_isolated(root: &Path, time_limit: Duration) -> Result<ScanPayload> {
             }
             Ok(None) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 let _ = fs::remove_file(&output);
                 bail!("bank scan exceeded {:.1}s", time_limit.as_secs_f32());
             }
             Err(error) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 let _ = fs::remove_file(&output);
                 return Err(error).context("check isolated sbatch bank scan");
             }

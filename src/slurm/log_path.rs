@@ -164,18 +164,25 @@ fn usable_stdout(value: Option<&str>) -> Option<&str> {
 
 pub fn final_details(config: &Config, job: &Job) -> Job {
     if !job.pending()
-        && config
-            .cluster(&job.cluster)
-            .is_ok_and(|cluster| cluster.accounting)
+        && let Ok(target) = config.cluster(&job.cluster)
+        && target.accounting
         && let Ok(controller) = controller_option(config, &job.cluster)
     {
         let command = format!(
-            "sacct {} -X -j {} -n -P --format=JobID,State,JobName,Elapsed,End,ExitCode,MaxRSS,AllocTRES,Partition 2>/dev/null | awk 'NF {{print; exit}}'",
+            "sacct {} -X -j {} -u {} -n -P --format=JobID,State,JobName,Elapsed,End,ExitCode,MaxRSS,AllocTRES,Partition,User,Cluster 2>/dev/null | awk 'NF {{print; exit}}'",
             controller,
-            shell_quote(&job.id)
+            shell_quote(&job.id),
+            shell_quote(&target.user),
         );
         if let Ok(value) = scheduler_text(config, &job.cluster, "sh", &["-c", &command])
-            && let Some(found) = parse_recent(&value, &job.cluster).into_iter().next()
+            && let Some(found) = parse_owned_recent(
+                &value,
+                &job.cluster,
+                &target.user,
+                target.controller.as_deref(),
+            )
+            .into_iter()
+            .find(|found| job_id_matches(&found.id, &job.id))
         {
             return found;
         }

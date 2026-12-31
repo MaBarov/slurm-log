@@ -56,11 +56,7 @@ pub fn all_jobs_direct(
                 cached_jobs(
                     &cache_path(
                         config,
-                        &if archive {
-                            format!("archive-{item}-{}d", archive_horizon_days())
-                        } else {
-                            format!("recent-{item}")
-                        },
+                        &recent_cache_name(item, archive.then(archive_horizon_days)),
                     ),
                     if archive {
                         ARCHIVE_CACHE_TTL

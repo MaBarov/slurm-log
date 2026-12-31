@@ -107,7 +107,14 @@ pub fn run(
     let output = child.stdout.take().expect("piped follower stdout");
     let display = thread::spawn(move || display_log(output, show_log_warnings));
     let interrupted = Arc::new(AtomicBool::new(false));
-    signal_hook::flag::register(signal_hook::consts::SIGINT, interrupted.clone())?;
+    if let Err(error) =
+        signal_hook::flag::register(signal_hook::consts::SIGINT, interrupted.clone())
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = display.join();
+        return Err(error.into());
+    }
     supervise_follower(
         config,
         job,
@@ -136,6 +143,8 @@ fn supervise_follower(
     loop {
         if interrupted.load(Ordering::Relaxed) {
             let _ = child.kill();
+            let _ = child.wait();
+            let _ = display.join();
             if pane && let Ok(pane_id) = env::var("TMUX_PANE") {
                 crate::tmux::close_details_for_parent(&pane_id);
                 defer_pane_close(&pane_id);

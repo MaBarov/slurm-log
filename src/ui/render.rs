@@ -108,13 +108,7 @@ fn draw(
     for _ in rows.iter().skip(top).take(available).count()..available {
         execute!(out, terminal::Clear(ClearType::UntilNewLine), Print("\r\n"))?;
     }
-    let warning = if warnings.is_empty() {
-        String::new()
-    } else if show_warnings {
-        format!(" | {}", warnings.join("; "))
-    } else {
-        format!(" | ⚠ {} warning(s) — press w", warnings.len())
-    };
+    let warning = popup_warning(warnings, show_warnings);
     execute!(
         out,
         cursor::MoveTo(0, height.saturating_sub(1)),
@@ -171,7 +165,7 @@ fn footer_text(rows: usize, selected: usize, query: &str, warning: &str, notice:
         if query.is_empty() {
             String::new()
         } else {
-            format!(" | search={query:?}")
+            format!(" | search={}", crate::model::terminal_text(query))
         },
         warning,
         if notice.is_empty() {

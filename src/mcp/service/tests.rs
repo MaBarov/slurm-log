@@ -40,6 +40,7 @@ fn server(state: PathBuf) -> McpServer {
         previews: std::sync::Arc::new(Mutex::new(HashMap::new())),
         subscriptions: std::sync::Arc::new(Mutex::new(HashMap::new())),
         work: std::sync::Arc::new(tokio::sync::Semaphore::new(4)),
+        wait_work: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
     }
 }
 

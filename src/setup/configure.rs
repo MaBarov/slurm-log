@@ -170,12 +170,19 @@ fn configure_banks(current: &Config) -> Result<Vec<SbatchBankConfig>> {
         println!("No sbatch banks were found.");
     } else {
         println!("\nDiscovered/existing banks:");
+        let use_color = io::stdout().is_terminal();
         for (index, (path, name)) in candidates.iter().enumerate() {
             let kind = bank_kind(path);
-            let colored_kind = if kind == "GIT" {
-                "\x1b[36mGIT   \x1b[0m"
+            let colored_kind = if use_color {
+                if kind == "GIT" {
+                    "\x1b[36mGIT   \x1b[0m"
+                } else {
+                    "\x1b[33mFOLDER\x1b[0m"
+                }
+            } else if kind == "GIT" {
+                "GIT   "
             } else {
-                "\x1b[33mFOLDER\x1b[0m"
+                "FOLDER"
             };
             println!(
                 "  {:>2}. [{}] {}{}",
@@ -268,16 +275,33 @@ pub fn run(current: &Config) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    struct TempFileGuard {
+        path: PathBuf,
+        armed: bool,
+    }
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            if self.armed {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
+    }
     let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
         .mode(0o600)
         .open(&temporary)?;
+    let mut guard = TempFileGuard {
+        path: temporary.clone(),
+        armed: true,
+    };
     serde_json::to_writer_pretty(&mut file, &value)?;
     writeln!(file)?;
     file.sync_all()?;
+    drop(file);
     fs::rename(&temporary, &path)?;
+    guard.armed = false;
     println!("\nSaved {}", path.display());
     Ok(())
 }

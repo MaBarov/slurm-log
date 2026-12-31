@@ -4,17 +4,26 @@ fn set_notice(notice: &mut Option<(String, Instant)>, message: &str) {
         Instant::now() + Duration::from_millis(1_500),
     ));
 }
+fn search_prompt_line(value: &str, width: u16) -> String {
+    let usable = width.saturating_sub(1) as usize;
+    let prompt = format!(
+        "Search: {}  ·  Enter apply  ·  Esc cancel",
+        crate::model::terminal_text(value)
+    );
+    truncate_display(&prompt, usable)
+}
+
 fn prompt_search(initial: &str) -> Result<Option<String>> {
     let mut value = initial.to_string();
     let mut out = io::stdout();
     execute!(out, cursor::Show)?;
     loop {
-        let (_, height) = terminal::size()?;
+        let (width, height) = terminal::size()?;
         execute!(
             out,
             cursor::MoveTo(0, height.saturating_sub(1)),
             terminal::Clear(ClearType::CurrentLine),
-            Print(format!("Search: {value}  ·  Enter apply  ·  Esc cancel"))
+            Print(search_prompt_line(&value, width))
         )?;
         out.flush()?;
         match event::read()? {
@@ -86,6 +95,15 @@ fn restore_selected(
     jobs.extend(additions);
 }
 
+fn record_refresh_error(warnings: &mut Vec<String>, error: &str) -> bool {
+    let message = format!("refresh: {}", crate::model::terminal_text(error));
+    if warnings.last().map(String::as_str) == Some(message.as_str()) {
+        return false;
+    }
+    warnings.push(message);
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 fn refresh(
     config: &Config,
@@ -97,51 +115,58 @@ fn refresh(
     jobs: &mut Vec<Job>,
     ledger: &mut Ledger,
     warnings: &mut Vec<String>,
-) -> bool {
+) -> std::result::Result<bool, String> {
     let Some((cluster, filter)) = live else {
-        return false;
+        return Ok(false);
     };
     let result = if force {
         slurm::all_jobs_fresh(config, cluster, filter, history.scheduler_archive())
     } else {
         slurm::all_jobs(config, cluster, filter, history.scheduler_archive())
     };
-    if let Ok((fresh, state, fresh_warnings)) = result {
-        let every_cluster = matches!(cluster.as_str(), "all" | "both");
-        let pinned: Vec<_> = jobs
-            .iter()
-            .filter(|job| {
-                job.state == "OPEN" && (every_cluster || job.cluster.as_str() == cluster.as_str())
-            })
-            .cloned()
-            .collect();
-        let eligible = slurm::visible_jobs(fresh, &state, history, true);
-        let next_blocked = eligible.iter().filter(|job| job.blocked_category()).count();
-        let mut next_jobs = if show_blocked {
-            eligible
-        } else {
-            eligible
-                .into_iter()
-                .filter(|job| !job.blocked_category())
-                .collect()
-        };
-        let mut next_keys: HashSet<_> = next_jobs.iter().map(Job::key).collect();
-        for job in pinned {
-            if next_keys.insert(job.key()) {
-                next_jobs.push(job);
+    match result {
+        Ok((fresh, state, fresh_warnings)) => {
+            let every_cluster = matches!(cluster.as_str(), "all" | "both");
+            let pinned: Vec<_> = jobs
+                .iter()
+                .filter(|job| {
+                    job.state == "OPEN"
+                        && (every_cluster || job.cluster.as_str() == cluster.as_str())
+                })
+                .cloned()
+                .collect();
+            let eligible = slurm::visible_jobs(fresh, &state, history, true);
+            let next_blocked = eligible.iter().filter(|job| job.blocked_category()).count();
+            let mut next_jobs = if show_blocked {
+                eligible
+            } else {
+                eligible
+                    .into_iter()
+                    .filter(|job| !job.blocked_category())
+                    .collect()
+            };
+            let mut next_keys: HashSet<_> = next_jobs.iter().map(Job::key).collect();
+            for job in pinned {
+                if next_keys.insert(job.key()) {
+                    next_jobs.push(job);
+                }
             }
+            let changed = *jobs != next_jobs
+                || *ledger != state
+                || *warnings != fresh_warnings
+                || *blocked_count != next_blocked;
+            *jobs = next_jobs;
+            *ledger = state;
+            *warnings = fresh_warnings;
+            *blocked_count = next_blocked;
+            Ok(changed)
         }
-        let changed = *jobs != next_jobs
-            || *ledger != state
-            || *warnings != fresh_warnings
-            || *blocked_count != next_blocked;
-        *jobs = next_jobs;
-        *ledger = state;
-        *warnings = fresh_warnings;
-        *blocked_count = next_blocked;
-        return changed;
+        Err(error) => {
+            let raw = format!("{error:#}");
+            record_refresh_error(warnings, &raw);
+            Err(crate::model::terminal_text(&raw))
+        }
     }
-    false
 }
 
 fn status_rank(job: &Job) -> u8 {
