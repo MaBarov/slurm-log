@@ -439,10 +439,9 @@ mod tests {
             .await
             .expect("cancellation test worker did not start");
             cancelled.store(true, Ordering::Release);
+            let out = tokio::time::timeout(Duration::from_secs(1), task).await;
             assert!(
-                tokio::time::timeout(Duration::from_secs(1), task)
-                    .await
-                    .expect("subscription cancellation did not return")
+                out.expect("subscription cancellation did not return")
                     .unwrap()
                     .is_none()
             );

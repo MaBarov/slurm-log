@@ -52,20 +52,7 @@
                         &format!("Cluster: {cluster} (Tab next · Shift-Tab prev)"),
                     );
                 }
-                match refresh(
-                    config,
-                    &live_filter,
-                    history_mode,
-                    show_blocked,
-                    &mut blocked_count,
-                    false,
-                    &mut jobs,
-                    &mut ledger,
-                    &mut warnings,
-                ) {
-                    Ok(changed) => catalog_dirty |= changed,
-                    Err(_) => set_notice(&mut notice, "Refresh failed — press w"),
-                }
+                if refresh(config, &live_filter, history_mode, show_blocked, &mut blocked_count, false, &mut jobs, &mut ledger, &mut warnings).map(|c| catalog_dirty |= c).is_err() { set_notice(&mut notice, "Refresh failed — press w"); }
                 if !manage {
                     let visible: HashSet<_> = jobs.iter().map(Job::key).collect();
                     selected.retain(|key| visible.contains(key));
@@ -202,20 +189,7 @@
                             }
                         }
                         if live_filter.is_some() {
-                            match refresh(
-                                config,
-                                &live_filter,
-                                history_mode,
-                                show_blocked,
-                                &mut blocked_count,
-                                true,
-                                &mut jobs,
-                                &mut ledger,
-                                &mut warnings,
-                            ) {
-                                Ok(changed) => catalog_dirty |= changed,
-                                Err(_) => set_notice(&mut notice, "Refresh failed — press w"),
-                            }
+                            if refresh(config, &live_filter, history_mode, show_blocked, &mut blocked_count, true, &mut jobs, &mut ledger, &mut warnings).map(|c| catalog_dirty |= c).is_err() { set_notice(&mut notice, "Refresh failed — press w"); }
                             view_dirty = true;
                         }
                     }
@@ -252,20 +226,7 @@
                 history_mode = history_mode.next();
                 set_notice(&mut notice, history_mode.notice());
                 query.clear();
-                match refresh(
-                    config,
-                    &live_filter,
-                    history_mode,
-                    show_blocked,
-                    &mut blocked_count,
-                    false,
-                    &mut jobs,
-                    &mut ledger,
-                    &mut warnings,
-                ) {
-                    Ok(changed) => catalog_dirty |= changed,
-                    Err(_) => set_notice(&mut notice, "Refresh failed — press w"),
-                }
+                if refresh(config, &live_filter, history_mode, show_blocked, &mut blocked_count, false, &mut jobs, &mut ledger, &mut warnings).map(|c| catalog_dirty |= c).is_err() { set_notice(&mut notice, "Refresh failed — press w"); }
                 view_dirty = true;
             }
             KeyCode::Char('a') if live_filter.is_some() => {
@@ -276,20 +237,7 @@
                 };
                 set_notice(&mut notice, history_mode.notice());
                 query.clear();
-                match refresh(
-                    config,
-                    &live_filter,
-                    history_mode,
-                    show_blocked,
-                    &mut blocked_count,
-                    false,
-                    &mut jobs,
-                    &mut ledger,
-                    &mut warnings,
-                ) {
-                    Ok(changed) => catalog_dirty |= changed,
-                    Err(_) => set_notice(&mut notice, "Refresh failed — press w"),
-                }
+                if refresh(config, &live_filter, history_mode, show_blocked, &mut blocked_count, false, &mut jobs, &mut ledger, &mut warnings).map(|c| catalog_dirty |= c).is_err() { set_notice(&mut notice, "Refresh failed — press w"); }
                 view_dirty = true;
             }
             KeyCode::Char('b') => {
@@ -303,20 +251,7 @@
                     },
                 );
                 if live_filter.is_some() {
-                    match refresh(
-                        config,
-                        &live_filter,
-                        history_mode,
-                        show_blocked,
-                        &mut blocked_count,
-                        false,
-                        &mut jobs,
-                        &mut ledger,
-                        &mut warnings,
-                    ) {
-                        Ok(changed) => catalog_dirty |= changed,
-                        Err(_) => set_notice(&mut notice, "Refresh failed — press w"),
-                    }
+                    if refresh(config, &live_filter, history_mode, show_blocked, &mut blocked_count, false, &mut jobs, &mut ledger, &mut warnings).map(|c| catalog_dirty |= c).is_err() { set_notice(&mut notice, "Refresh failed — press w"); }
                     view_dirty = true;
                 }
             }

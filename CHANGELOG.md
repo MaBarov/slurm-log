@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.8
+
+- Split oversized modules and test files so every maintained Rust file stays
+  within the 450-line `source_layout` gate.
+
 ## 0.6.7
 
 - Satisfy Rust 1.100 `clippy::chunks_exact_to_as_chunks` in
