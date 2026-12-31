@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.6
+
+- Upgrade `slurm_doctor` with actionable agent diagnostics (no extra RPCs):
+  top-level `healthy`/`status`/`summary`/`version`/`capabilities`, per-cluster
+  `latency_ms`, `active_jobs` (state counts, pending reasons, partitions),
+  `recent_1h` accounting outcomes, `capacity` (partitions, default/drained,
+  node states, CPU breakdown, GRES), real daemon error details, separate
+  `config_notes` vs real probe failures, and structured `insights`.
+
 ## 0.6.5
 
 - Fix orphaned/duplicate `auto-monitor` daemons and zombie reaping; add RAII

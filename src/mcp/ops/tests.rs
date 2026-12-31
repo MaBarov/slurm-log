@@ -341,12 +341,68 @@ fn mcp_ops_doctor_and_refresh_bank_round_trip() {
     let server = McpServer::new(config);
     let doctor_result = server.doctor().unwrap();
     assert!(doctor_result["ok"].as_bool().unwrap());
+    assert!(doctor_result["healthy"].is_boolean());
+    assert!(doctor_result["status"].is_string());
+    assert!(doctor_result["summary"].is_string());
+    assert_eq!(
+        doctor_result["version"].as_str(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(
+        doctor_result["capabilities"]["wait_job_unbounded"].as_bool(),
+        Some(true)
+    );
+    assert!(doctor_result["insights"].is_array());
     assert!(doctor_result["scheduler_health"]["clusters"].is_array());
+    let cluster_entry = &doctor_result["scheduler_health"]["clusters"][0];
+    assert!(cluster_entry["latency_ms"]["squeue"].is_u64());
+    assert!(cluster_entry["latency_ms"]["sinfo"].is_u64());
+    assert!(cluster_entry["config_notes"].is_array());
     assert!(doctor_result["bank_health"].is_object());
+    assert!(doctor_result["bank_health"]["total_scripts"].is_u64());
 
     let refresh_result = server.refresh_bank().unwrap();
     assert!(refresh_result["ok"].as_bool().unwrap());
     assert!(refresh_result["total"].as_u64().is_some());
+}
+
+#[test]
+fn doctor_parsers_summarize_squeue_sacct_and_sinfo() {
+    let squeue = parse_squeue_summary(
+        "101|RUNNING|gpu|None\n\
+         102|PENDING|gpu|Resources\n\
+         103|PENDING|gpu|Resources\n\
+         104|PENDING|cpu|Priority\n",
+    );
+    assert_eq!(squeue.total, 4);
+    assert_eq!(squeue.by_state.get("RUNNING"), Some(&1));
+    assert_eq!(squeue.by_state.get("PENDING"), Some(&3));
+    assert_eq!(squeue.pending_reasons.get("Resources"), Some(&2));
+    assert_eq!(squeue.pending_reasons.get("Priority"), Some(&1));
+    assert_eq!(squeue.partitions.get("gpu"), Some(&3));
+
+    let sacct = parse_sacct_summary(
+        "90|COMPLETED\n\
+         91|FAILED\n\
+         92|CANCELLED by 1000\n",
+    );
+    assert_eq!(sacct.total, 3);
+    assert_eq!(sacct.by_state.get("COMPLETED"), Some(&1));
+    assert_eq!(sacct.by_state.get("FAILED"), Some(&1));
+    assert_eq!(sacct.by_state.get("CANCELLED"), Some(&1));
+
+    let sinfo = parse_sinfo_summary(
+        "gpu*|up|mixed|8/8/0/16|gpu:a100:2\n\
+         cpu|drain|drained|0/0/32/32|(null)\n",
+    );
+    assert_eq!(sinfo.partitions, 2);
+    assert_eq!(sinfo.default_partition.as_deref(), Some("gpu"));
+    assert_eq!(sinfo.down_partitions, vec!["cpu"]);
+    assert_eq!(sinfo.cpus_allocated, 8);
+    assert_eq!(sinfo.cpus_idle, 8);
+    assert_eq!(sinfo.cpus_other, 32);
+    assert_eq!(sinfo.cpus_total, 48);
+    assert_eq!(sinfo.gres_types, vec!["gpu:a100:2"]);
 }
 
 #[test]

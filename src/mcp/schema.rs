@@ -112,7 +112,7 @@ pub fn tools(config: &Config) -> Vec<Tool> {
         ),
         read_tool(
             "slurm_doctor",
-            "End-to-end health: real squeue, sacct, and sinfo probes per cluster plus separate bank-catalog and daemon health with warnings.",
+            "End-to-end health and actionable diagnostics: per-cluster squeue/sacct/sinfo probes with latency_ms, active job counts and pending reasons, recent 1h accounting outcomes, partition/CPU/GRES capacity, daemon error details, bank health, status/healthy verdict, and prioritized insights.",
             object(BTreeMap::new(), &[]),
         ),
         mutation_tool(

@@ -117,12 +117,30 @@ pub(super) fn fallback_text(name: &str, value: &Value) -> String {
             value["job_id"].as_str().unwrap_or("?"),
             value["job_name"].as_str().unwrap_or("?")
         ),
-        "slurm_doctor" => format!(
-            "scheduler_health {}, bank_health {}, daemon_health {}",
-            value["scheduler_health"]["ok"].as_bool().unwrap_or(false),
-            value["bank_health"]["ok"].as_bool().unwrap_or(false),
-            value["daemon_health"]["ok"].as_bool().unwrap_or(false)
-        ),
+        "slurm_doctor" => {
+            if let Some(summary) = value["summary"].as_str() {
+                let top_insights = value["insights"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| item["severity"].as_str() != Some("info"))
+                    .take(3)
+                    .filter_map(|item| item["message"].as_str())
+                    .collect::<Vec<_>>();
+                if top_insights.is_empty() {
+                    summary.to_string()
+                } else {
+                    format!("{summary}; {}", top_insights.join(" | "))
+                }
+            } else {
+                format!(
+                    "scheduler_health {}, bank_health {}, daemon_health {}",
+                    value["scheduler_health"]["ok"].as_bool().unwrap_or(false),
+                    value["bank_health"]["ok"].as_bool().unwrap_or(false),
+                    value["daemon_health"]["ok"].as_bool().unwrap_or(false)
+                )
+            }
+        }
         "slurm_refresh_bank" => format!(
             "refreshed; {} scripts across {} bank(s)",
             value["total"].as_u64().unwrap_or(0),
